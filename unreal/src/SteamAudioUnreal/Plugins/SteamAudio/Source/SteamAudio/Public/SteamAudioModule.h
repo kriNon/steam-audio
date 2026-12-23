@@ -35,6 +35,7 @@ class FSteamAudioManager;
 class FSteamAudioSpatializationPluginFactory;
 class FSteamAudioOcclusionPluginFactory;
 class FSteamAudioReverbPluginFactory;
+class FSteamAudioLoudnessPluginFactory;
 class IAudioEngineState;
 
 
@@ -118,6 +119,9 @@ private:
 
 	/** Factory object used to instantiate the reverb plugin. */
 	TUniquePtr<FSteamAudioReverbPluginFactory> ReverbPluginFactory;
+
+    /** Factory object used to instantiate the loudness (source data override) plugin. */
+    TUniquePtr<FSteamAudioLoudnessPluginFactory> LoudnessPluginFactory;
 
     /** Incremented once for each game or PIE session. */
     static TAtomic<int> PIEInitCount;

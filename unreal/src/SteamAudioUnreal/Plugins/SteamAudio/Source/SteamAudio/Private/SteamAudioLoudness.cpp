@@ -1,0 +1,87 @@
+//
+// Copyright 2017-2023 Valve Corporation.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+#include "SteamAudioLoudness.h"
+#include "ActiveSound.h"
+#include "Audio.h"
+#include "Sound/SoundBase.h"
+#include "SteamAudioLoudnessPlugin.h"
+
+// ---------------------------------------------------------------------------------------------------------------------
+// USteamAudioLoudnessSettings
+// ---------------------------------------------------------------------------------------------------------------------
+
+float USteamAudioLoudnessSettings::GetPlaybackLevelDb(float LoudnessDb, float Distance) const
+{
+    // Loudness is given at 1 m; closer than that, sources stop behaving like points.
+    const float LevelDb = LoudnessDb - 20.0f * FMath::LogX(10.0f, FMath::Max(Distance, 100.0f) / 100.0f);
+    const float CompressedDb = FMath::Min(LevelDb, CompressionThresholdDb) + FMath::Max(LevelDb - CompressionThresholdDb, 0.0f) / FMath::Max(CompressionRatio, 1.0f);
+    return (LevelDb < HearingThresholdDb) ? -MAX_flt : CompressedDb - FullScaleDb;
+}
+
+float USteamAudioLoudnessSettings::GetGain(const USteamAudioLoudness& Loudness, float Distance) const
+{
+    const float LevelDb = GetPlaybackLevelDb(Loudness.LoudnessDb, Distance);
+    if (LevelDb == -MAX_flt)
+        return 0.0f;
+
+    const float Fade = FMath::Clamp((MaxDistance - Distance) / (0.1f * MaxDistance), 0.0f, 1.0f);
+    return Fade * FMath::Pow(10.0f, (LevelDb - Loudness.RecordedLevelDb) / 20.0f);
+}
+
+namespace SteamAudio {
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FSteamAudioLoudnessPlugin
+// ---------------------------------------------------------------------------------------------------------------------
+
+void FSteamAudioLoudnessPlugin::GetSourceDataOverrides(const uint32 SourceId, const FTransform& InListenerTransform, FWaveInstance* InOutWaveInstance)
+{
+    USoundBase* Sound = (InOutWaveInstance && InOutWaveInstance->ActiveSound) ? InOutWaveInstance->ActiveSound->GetSound() : nullptr;
+    const USteamAudioLoudness* Loudness = Sound ? Cast<USteamAudioLoudness>(Sound->GetAssetUserDataOfClass(USteamAudioLoudness::StaticClass())) : nullptr;
+    if (!Loudness)
+        return;
+
+    const float Distance = FVector::Dist(InOutWaveInstance->Location, InListenerTransform.GetTranslation());
+    InOutWaveInstance->SetDistanceAttenuation(GetDefault<USteamAudioLoudnessSettings>()->GetGain(*Loudness, Distance));
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FSteamAudioLoudnessPluginFactory
+// ---------------------------------------------------------------------------------------------------------------------
+
+FString FSteamAudioLoudnessPluginFactory::GetDisplayName()
+{
+    static FString DisplayName = FString(TEXT("Steam Audio Loudness"));
+    return DisplayName;
+}
+
+bool FSteamAudioLoudnessPluginFactory::SupportsPlatform(const FString& PlatformName)
+{
+    return PlatformName == FString(TEXT("Windows")) ||
+        PlatformName == FString(TEXT("Linux")) ||
+        PlatformName == FString(TEXT("Mac")) ||
+        PlatformName == FString(TEXT("Android")) ||
+        PlatformName == FString(TEXT("IOS"));
+}
+
+TAudioSourceDataOverridePtr FSteamAudioLoudnessPluginFactory::CreateNewSourceDataOverridePlugin(FAudioDevice* OwningDevice)
+{
+    return TAudioSourceDataOverridePtr(new FSteamAudioLoudnessPlugin());
+}
+
+}

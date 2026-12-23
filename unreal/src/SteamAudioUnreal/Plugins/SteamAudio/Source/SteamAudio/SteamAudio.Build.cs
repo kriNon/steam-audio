@@ -33,6 +33,7 @@ public class SteamAudio : ModuleRules
         });
 
         PublicDependencyModuleNames.AddRange(new string[] {
+            "DeveloperSettings",
             "SteamAudioSDK"
         });
 

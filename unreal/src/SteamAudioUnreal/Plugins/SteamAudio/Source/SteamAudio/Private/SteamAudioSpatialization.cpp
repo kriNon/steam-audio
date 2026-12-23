@@ -294,9 +294,10 @@ void FSteamAudioSpatializationPlugin::ProcessAudio(const FAudioPluginSourceInput
 {
     if (!FSteamAudioModule::GetManager().IsSteamAudioEnabled())
     {
+        // The output is always stereo, but the input may be mono.
         for (int32 i = 0; i < OutputData.AudioBuffer.Num(); ++i)
         {
-            OutputData.AudioBuffer[i] = (*InputData.AudioBuffer)[i];
+            OutputData.AudioBuffer[i] = (*InputData.AudioBuffer)[(InputData.NumChannels == 1) ? i / 2 : i];
         }
         return;
     }
@@ -310,7 +311,17 @@ void FSteamAudioSpatializationPlugin::ProcessAudio(const FAudioPluginSourceInput
 
     Source.ClearBuffers();
 
-    // The input buffer is always mono, so we don't need to deinterleave it into a temporary buffer.
+    // A point source has one signal, so downmix stereo input. Mono input can be used as it is.
+    if (InputData.NumChannels == 2)
+    {
+        Source.DownmixBuffer.SetNumUninitialized(AudioSettings.frameSize);
+        for (int i = 0; i < AudioSettings.frameSize; ++i)
+        {
+            Source.DownmixBuffer[i] = 0.5f * (InBufferData[2 * i] + InBufferData[2 * i + 1]);
+        }
+        InBufferData = Source.DownmixBuffer.GetData();
+    }
+
     IPLAudioBuffer InBuffer{};
     InBuffer.numChannels = 1;
     InBuffer.numSamples = AudioSettings.frameSize;

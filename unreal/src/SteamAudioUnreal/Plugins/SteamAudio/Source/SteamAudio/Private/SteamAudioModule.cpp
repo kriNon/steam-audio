@@ -18,6 +18,7 @@
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CoreDelegates.h"
 #include "SteamAudioAudioEngineInterface.h"
+#include "SteamAudioLoudnessPlugin.h"
 #include "SteamAudioManager.h"
 #include "SteamAudioOcclusion.h"
 #include "SteamAudioReverb.h"
@@ -88,9 +89,11 @@ void FSteamAudioModule::StartupModule()
     SpatializationPluginFactory = MakeUnique<FSteamAudioSpatializationPluginFactory>();
     OcclusionPluginFactory = MakeUnique<FSteamAudioOcclusionPluginFactory>();
     ReverbPluginFactory = MakeUnique<FSteamAudioReverbPluginFactory>();
+    LoudnessPluginFactory = MakeUnique<FSteamAudioLoudnessPluginFactory>();
     IModularFeatures::Get().RegisterModularFeature(FSteamAudioSpatializationPluginFactory::GetModularFeatureName(), SpatializationPluginFactory.Get());
 	IModularFeatures::Get().RegisterModularFeature(FSteamAudioOcclusionPluginFactory::GetModularFeatureName(), OcclusionPluginFactory.Get());
 	IModularFeatures::Get().RegisterModularFeature(FSteamAudioReverbPluginFactory::GetModularFeatureName(), ReverbPluginFactory.Get());
+    IModularFeatures::Get().RegisterModularFeature(FSteamAudioLoudnessPluginFactory::GetModularFeatureName(), LoudnessPluginFactory.Get());
 
     // Initialize the manager.
     Manager = MakeShared<FSteamAudioManager>();
@@ -187,6 +190,9 @@ IAudioPluginFactory* FSteamAudioModule::GetPluginFactory(EAudioPlugin PluginType
 
     case EAudioPlugin::REVERB:
         return ReverbPluginFactory.Get();
+
+    case EAudioPlugin::SOURCEDATAOVERRIDE:
+        return LoudnessPluginFactory.Get();
 
     default:
         return nullptr;

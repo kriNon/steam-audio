@@ -65,6 +65,9 @@ struct FSteamAudioSpatializationSource
     /** Spatialized buffer containing the results of decoding the Ambisonic pathing output. */
     IPLAudioBuffer SpatializedPathingBuffer;
 
+    /** Mono downmix of a stereo source. */
+    TArray<float> DownmixBuffer;
+
     /** Spatialized output, in deinterleaved format. */
     IPLAudioBuffer OutBuffer;
 
@@ -139,6 +142,9 @@ public:
     /**
      * Inherited from IAudioSpatializationFactory
      */
+
+    /** Stereo sources are downmixed to mono, instead of falling back to the engine's panning. */
+    virtual int32 GetMaxSupportedChannels() override { return 2; }
 
     /** Returns the class object for the spatialization settings data. */
     virtual UClass* GetCustomSpatializationSettingsClass() const override;
