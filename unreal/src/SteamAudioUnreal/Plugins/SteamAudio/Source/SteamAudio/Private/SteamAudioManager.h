@@ -114,6 +114,10 @@ public:
     /** Initializes the global Steam Audio state. */
     bool InitializeSteamAudio(EManagerInitReason Reason);
 
+    /** Makes sure Steam Audio is initialized for playback. Called on the audio render thread whenever a source starts,
+        so it only blocks on the game thread if initialization hasn't happened yet. */
+    void EnsureInitializedForAudioThread();
+
     /** Sets the Steam Audio enabled mode. */
     void SetSteamAudioEnabled(bool bNewIsSteamAudioEnabled);
 
@@ -194,7 +198,7 @@ private:
     bool bInitializationAttempted;
 
     /** True if we successfully initialized Steam Audio. */
-    bool bInitializationSucceded;
+    std::atomic<bool> bInitializationSucceded;
 
     /** A copy of the Steam Audio settings. */
     FSteamAudioSettings SteamAudioSettings;

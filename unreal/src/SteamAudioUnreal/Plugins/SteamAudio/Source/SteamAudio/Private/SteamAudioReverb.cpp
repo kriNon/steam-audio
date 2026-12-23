@@ -231,10 +231,7 @@ void FSteamAudioReverbPlugin::ShutDownMixer()
 void FSteamAudioReverbPlugin::OnInitSource(const uint32 SourceId, const FName& AudioComponentUserId, const uint32 NumChannels, UReverbPluginSourceSettingsBase* InSettings)
 {
     // Make sure we're initialized, so real-time audio can work.
-    SteamAudio::RunInGameThread<void>([&]()
-    {
-        FSteamAudioModule::GetManager().InitializeSteamAudio(EManagerInitReason::PLAYING);
-    });
+    FSteamAudioModule::GetManager().EnsureInitializedForAudioThread();
 
 	FSteamAudioReverbSource& Source = Sources[SourceId];
 
@@ -469,7 +466,7 @@ void FSteamAudioReverbPlugin::ProcessSourceAudio(const FAudioPluginSourceInputDa
         iplAudioBufferDownmix(Context, &Source.InBuffer, &Source.MonoBuffer);
 
         UAudioComponent* AudioComponent = UAudioComponent::GetAudioComponentFromID(InputData.AudioComponentId);
-        USteamAudioSourceComponent* SteamAudioSourceComponent = (AudioComponent) ? AudioComponent->GetOwner()->FindComponentByClass<USteamAudioSourceComponent>() : nullptr;
+        USteamAudioSourceComponent* SteamAudioSourceComponent = (AudioComponent && AudioComponent->GetOwner()) ? AudioComponent->GetOwner()->FindComponentByClass<USteamAudioSourceComponent>() : nullptr;
 
         if (SteamAudioSourceComponent)
         {

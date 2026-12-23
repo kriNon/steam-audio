@@ -99,10 +99,7 @@ void FSteamAudioOcclusionPlugin::Initialize(const FAudioPluginInitializationPara
 void FSteamAudioOcclusionPlugin::OnInitSource(const uint32 SourceId, const FName& AudioComponentUserId, const uint32 NumChannels, UOcclusionPluginSourceSettingsBase* InSettings)
 {
     // Make sure we're initialized, so real-time audio can work.
-    SteamAudio::RunInGameThread<void>([&]()
-    {
-        FSteamAudioModule::GetManager().InitializeSteamAudio(EManagerInitReason::PLAYING);
-    });
+    FSteamAudioModule::GetManager().EnsureInitializedForAudioThread();
 
     FSteamAudioOcclusionSource& Source = Sources[SourceId];
 
@@ -257,7 +254,7 @@ void FSteamAudioOcclusionPlugin::ProcessAudio(const FAudioPluginSourceInputData&
         if (Source.bApplyOcclusion)
         {
             UAudioComponent* AudioComponent = UAudioComponent::GetAudioComponentFromID(InputData.AudioComponentId);
-            USteamAudioSourceComponent* SteamAudioSourceComponent = (AudioComponent) ? AudioComponent->GetOwner()->FindComponentByClass<USteamAudioSourceComponent>() : nullptr;
+            USteamAudioSourceComponent* SteamAudioSourceComponent = (AudioComponent && AudioComponent->GetOwner()) ? AudioComponent->GetOwner()->FindComponentByClass<USteamAudioSourceComponent>() : nullptr;
 
             Params.occlusion = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->OcclusionValue : 1.0f;
 

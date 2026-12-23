@@ -234,6 +234,13 @@ bool FSteamAudioManager::InitializeSteamAudio(EManagerInitReason Reason)
 
     bInitializationAttempted = true;
 
+    // A dedicated server has no listener, so don't spend CPU or memory on simulation there.
+    if (IsRunningDedicatedServer())
+    {
+        bInitializationSucceded = false;
+        return false;
+    }
+
     const USteamAudioSettings* Settings = GetDefault<USteamAudioSettings>();
     if (!Settings)
     {
@@ -450,6 +457,23 @@ bool FSteamAudioManager::InitializeSteamAudio(EManagerInitReason Reason)
 
     bInitializationSucceded = true;
     return true;
+}
+
+void FSteamAudioManager::EnsureInitializedForAudioThread()
+{
+    if (bInitializationSucceded)
+        return;
+
+    if (IsInGameThread())
+    {
+        InitializeSteamAudio(EManagerInitReason::PLAYING);
+        return;
+    }
+
+    SteamAudio::RunInGameThread<void>([this]()
+    {
+        InitializeSteamAudio(EManagerInitReason::PLAYING);
+    });
 }
 
 void FSteamAudioManager::ShutDownSteamAudio(bool bResetFlags /* = true */)

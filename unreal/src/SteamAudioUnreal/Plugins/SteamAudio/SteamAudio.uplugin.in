@@ -20,13 +20,13 @@
       "Name": "SteamAudio",
       "Type": "Runtime",
       "LoadingPhase": "PreDefault",
-      "WhitelistPlatforms": [ "Win64", "Linux", "Mac", "Android", "IOS" ]
+      "PlatformAllowList": [ "Win64", "Linux", "Mac", "Android", "IOS" ]
     },
     {
       "Name": "SteamAudioEditor",
       "Type": "Editor",
       "LoadingPhase": "PostEngineInit",
-      "WhitelistPlatforms": [ "Win64", "Linux", "Mac" ]
+      "PlatformAllowList": [ "Win64", "Linux", "Mac" ]
     }
   ]
 }

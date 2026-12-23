@@ -148,10 +148,7 @@ bool FSteamAudioSpatializationPlugin::IsSpatializationEffectInitialized() const
 void FSteamAudioSpatializationPlugin::OnInitSource(const uint32 SourceId, const FName& AudioComponentUserId, USpatializationPluginSourceSettingsBase* InSettings)
 {
     // Make sure we're initialized, so real-time audio can work.
-    SteamAudio::RunInGameThread<void>([&]()
-    {
-        FSteamAudioModule::GetManager().InitializeSteamAudio(EManagerInitReason::PLAYING);
-    });
+    FSteamAudioModule::GetManager().EnsureInitializedForAudioThread();
 
     FSteamAudioSpatializationSource& Source = Sources[SourceId];
 
