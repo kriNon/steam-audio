@@ -21,6 +21,7 @@
 #include "SteamAudioLoudnessPlugin.h"
 #include "SteamAudioManager.h"
 #include "SteamAudioOcclusion.h"
+#include "SteamAudioQuality.h"
 #include "SteamAudioReverb.h"
 #include "SteamAudioSpatialization.h"
 #include "SteamAudioUnrealAudioEngineInterface.h"
@@ -56,6 +57,8 @@ void FSteamAudioModule::SetAudioEngineState(TSharedPtr<IAudioEngineState> State)
 
 void FSteamAudioModule::StartupModule()
 {
+    FQuality::SetDefaultLevel();
+
     TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin("SteamAudio");
     check(Plugin);
 

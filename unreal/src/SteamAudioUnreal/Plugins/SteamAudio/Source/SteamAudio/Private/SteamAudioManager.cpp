@@ -24,6 +24,9 @@
 #include "SteamAudioDynamicObjectComponent.h"
 #include "SteamAudioListenerComponent.h"
 #include "SteamAudioScene.h"
+#include "SteamAudioProbeVolume.h"
+#include "SteamAudioQuality.h"
+#include "UObject/UObjectIterator.h"
 #include "SteamAudioSettings.h"
 #include "SteamAudioSourceComponent.h"
 #include "SteamAudioStaticMeshActor.h"
@@ -60,6 +63,7 @@ FSteamAudioManager::FSteamAudioManager()
     , TrueAudioNextDevice(nullptr)
     , Scene(nullptr)
     , Simulator(nullptr)
+    , SimulatorQuality(1)
     , bInitializationAttempted(false)
     , bInitializationSucceded(false)
     , SteamAudioSettings()
@@ -397,19 +401,17 @@ bool FSteamAudioManager::InitializeSteamAudio(EManagerInitReason Reason)
     {
         check(!Simulator);
 
-        IPLSimulationSettings SimulationSettings = GetRealTimeSettings(static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_DIRECT | IPL_SIMULATIONFLAGS_REFLECTIONS | IPL_SIMULATIONFLAGS_PATHING));
-        SimulationSettings.openCLDevice = OpenCLDevice;
-        SimulationSettings.radeonRaysDevice = RadeonRaysDevice;
-        SimulationSettings.tanDevice = TrueAudioNextDevice;
-
-        IPLerror Status = iplSimulatorCreate(Context, &SimulationSettings, &Simulator);
-        if (Status != IPL_STATUS_SUCCESS)
+        SimulatorQuality = FMath::Max(FQuality::GetLevel(), 1);
+        Simulator = CreateSimulator(SimulatorQuality);
+        if (!Simulator)
         {
             ShutDownSteamAudio(false);
             bInitializationSucceded = false;
-            UE_LOG(LogSteamAudio, Error, TEXT("Unable to create simulator. [%d]"), Status);
             return false;
         }
+
+        IPLerror Status = IPL_STATUS_SUCCESS;
+        IPLSimulationSettings SimulationSettings = GetRealTimeSettings(static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_DIRECT | IPL_SIMULATIONFLAGS_REFLECTIONS | IPL_SIMULATIONFLAGS_PATHING));
 
         if (!ThreadPool)
         {
@@ -537,6 +539,48 @@ void FSteamAudioManager::RegisterAudioPluginListener(FAudioDevice* OwningDevice)
     OwningDevice->RegisterPluginListener(AudioPluginListener);
 }
 
+IPLSimulator FSteamAudioManager::CreateSimulator(int32 QualityLevel)
+{
+    IPLSimulationSettings SimulationSettings = GetRealTimeSettings(static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_DIRECT | IPL_SIMULATIONFLAGS_REFLECTIONS | IPL_SIMULATIONFLAGS_PATHING));
+
+    // The directions of the rays are spread over this number, so tracing fewer would miss a part of the surroundings.
+    SimulationSettings.maxNumRays = FQuality::Get(QualityLevel, SteamAudioSettings).Rays;
+
+    IPLSimulator NewSimulator = nullptr;
+    IPLerror Status = iplSimulatorCreate(Context, &SimulationSettings, &NewSimulator);
+    if (Status != IPL_STATUS_SUCCESS)
+    {
+        UE_LOG(LogSteamAudio, Error, TEXT("Unable to create simulator. [%d]"), Status);
+        return nullptr;
+    }
+    return NewSimulator;
+}
+
+void FSteamAudioManager::ChangeSimulatorQuality(int32 QualityLevel)
+{
+    SimulatorQuality = QualityLevel;
+    IPLSimulator NewSimulator = CreateSimulator(QualityLevel);
+    if (!NewSimulator)
+        return;
+
+    for (USteamAudioSourceComponent* Source : Sources)
+    {
+        Source->SetSimulator(NewSimulator);
+    }
+    for (USteamAudioListenerComponent* Listener : Listeners)
+    {
+        Listener->SetSimulator(NewSimulator);
+    }
+    for (TObjectIterator<ASteamAudioProbeVolume> ProbeVolume; ProbeVolume; ++ProbeVolume)
+    {
+        ProbeVolume->SetSimulator(NewSimulator);
+    }
+    VoiceReflections.MoveToSimulator(Simulator, NewSimulator);
+
+    iplSimulatorRelease(&Simulator);
+    Simulator = NewSimulator;
+}
+
 IPLSimulationSettings FSteamAudioManager::GetRealTimeSettings(IPLSimulationFlags Flags)
 {
     check(bSettingsLoaded);
@@ -552,10 +596,10 @@ IPLSimulationSettings FSteamAudioManager::GetRealTimeSettings(IPLSimulationFlags
     SimulationSettings.flags = Flags;
     SimulationSettings.sceneType = ActualSceneType;
     SimulationSettings.reflectionType = ActualReflectionEffectType;
-    SimulationSettings.maxNumOcclusionSamples = SteamAudioSettings.MaxOcclusionSamples;
+    SimulationSettings.maxNumOcclusionSamples = SteamAudioSettings.MaxOcclusionSamples * FQuality::MaxScale;
     SimulationSettings.maxNumRays = SteamAudioSettings.RealTimeRays;
     SimulationSettings.numDiffuseSamples = 32;
-    SimulationSettings.maxDuration = (SteamAudioSettings.ReflectionEffectType == IPL_REFLECTIONEFFECTTYPE_TAN) ? SteamAudioSettings.TANDuration : SteamAudioSettings.RealTimeDuration;
+    SimulationSettings.maxDuration = (SteamAudioSettings.ReflectionEffectType == IPL_REFLECTIONEFFECTTYPE_TAN) ? SteamAudioSettings.TANDuration : SteamAudioSettings.RealTimeDuration * FQuality::MaxScale;
     SimulationSettings.maxOrder = (SteamAudioSettings.ReflectionEffectType == IPL_REFLECTIONEFFECTTYPE_TAN) ? SteamAudioSettings.TANAmbisonicOrder : SteamAudioSettings.RealTimeAmbisonicOrder;
     SimulationSettings.maxNumSources = (SteamAudioSettings.ReflectionEffectType == IPL_REFLECTIONEFFECTTYPE_TAN) ? SteamAudioSettings.TANMaxSources : SteamAudioSettings.RealTimeMaxSources;
     SimulationSettings.numThreads = GetNumThreadsForCPUCoresPercentage(SteamAudioSettings.RealTimeCPUCoresPercentage);
@@ -726,8 +770,13 @@ void FSteamAudioManager::Tick(float DeltaTime)
     if (!InitializeSteamAudio(EManagerInitReason::PLAYING))
         return;
 
+    const int32 QualityLevel = FQuality::GetLevel();
     if (ThreadPool && ThreadPoolIdle)
     {
+        if (QualityLevel != SimulatorQuality && QualityLevel != FQuality::Low)
+        {
+            ChangeSimulatorQuality(QualityLevel);
+        }
         iplSimulatorSetScene(Simulator, Scene);
         iplSimulatorCommit(Simulator);
     }
@@ -736,9 +785,10 @@ void FSteamAudioManager::Tick(float DeltaTime)
 
     IPLSimulationSharedInputs SharedInputs{};
     SharedInputs.listener = GetListenerCoordinates();
-	SharedInputs.numRays = SimulationSettings.maxNumRays;
-	SharedInputs.numBounces = SteamAudioSettings.RealTimeBounces;
-	SharedInputs.duration = SimulationSettings.maxDuration;
+	const FQuality Quality = FQuality::Get(SimulatorQuality, SteamAudioSettings);
+	SharedInputs.numRays = Quality.Rays;
+	SharedInputs.numBounces = Quality.Bounces;
+	SharedInputs.duration = FMath::Min(Quality.Duration, SimulationSettings.maxDuration);
 	SharedInputs.order = SimulationSettings.maxOrder;
 	SharedInputs.irradianceMinDistance = SteamAudioSettings.RealTimeIrradianceMinDistance;
 
@@ -767,7 +817,7 @@ void FSteamAudioManager::Tick(float DeltaTime)
         return;
 
     const bool bUpdateScene = bSceneChanged.exchange(false);
-    const bool bSimulate = SimulationUpdateTimeElapsed >= SteamAudioSettings.SimulationUpdateInterval && (Sources.Num() > 0 || Listeners.Num() > 0) &&
+    const bool bSimulate = SimulationUpdateTimeElapsed >= SteamAudioSettings.SimulationUpdateInterval && (Sources.Num() > 0 || Listeners.Num() > 0) && QualityLevel != FQuality::Low &&
         (!bShouldInitOpenCL || OpenCLDevice); // May cause a crash when OpenCL device is not initialized
     if (!bUpdateScene && !bSimulate)
         return;
@@ -804,7 +854,7 @@ void FSteamAudioManager::Tick(float DeltaTime)
             Inputs.reverbScale[0] = Inputs.reverbScale[1] = Inputs.reverbScale[2] = 1.0f;
             Inputs.hybridReverbTransitionTime = SteamAudioSettings.HybridReverbTransitionTime;
             Inputs.hybridReverbOverlapPercent = SteamAudioSettings.HybridReverbOverlapPercent / 100.0f;
-            VoiceReflections.PrepareSimulation(Simulator, Inputs, SimulationSettings.maxNumSources - Sources.Num() - Listeners.Num());
+            VoiceReflections.PrepareSimulation(Simulator, Inputs, FMath::Min(Quality.ReflectingSounds, SimulationSettings.maxNumSources - Sources.Num() - Listeners.Num()));
         }
     }
 
@@ -834,6 +884,7 @@ void FSteamAudioManager::Tick(float DeltaTime)
             FReadScopeLock Lock(SceneLock);
             iplSimulatorRunReflections(Simulator);
             iplSimulatorRunPathing(Simulator);
+            VoiceReflections.CreateSource(Simulator);
         }
 
         ThreadPoolIdle = true;

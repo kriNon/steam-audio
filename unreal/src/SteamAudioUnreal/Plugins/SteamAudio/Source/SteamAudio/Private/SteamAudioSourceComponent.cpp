@@ -231,6 +231,17 @@ bool USteamAudioSourceComponent::CanEditChange(const FProperty* InProperty) cons
 }
 #endif
 
+void USteamAudioSourceComponent::SetSimulator(IPLSimulator NewSimulator)
+{
+    if (Simulator && Source)
+    {
+        iplSourceRemove(Source, Simulator);
+        iplSimulatorRelease(&Simulator);
+        Simulator = iplSimulatorRetain(NewSimulator);
+        iplSourceAdd(Source, Simulator);
+    }
+}
+
 void USteamAudioSourceComponent::BeginPlay()
 {
     Super::BeginPlay();

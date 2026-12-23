@@ -18,14 +18,10 @@
 #include "SteamAudioVoiceReflections.h"
 #include "ActiveSound.h"
 #include "Audio.h"
-#include "HAL/IConsoleManager.h"
 #include "Sound/SoundBase.h"
 #include "SteamAudioCommon.h"
 
 namespace SteamAudio {
-
-static TAutoConsoleVariable<int32> CVarReflectingSounds(TEXT("SteamAudio.ReflectingSounds"), 8,
-    TEXT("How many looping or long sounds get reflections of their own, loudest first (up to 24). Other sounds share the reverb at the listener."));
 
 /** Seconds. Shorter sounds are over before their reflections have been simulated. */
 static constexpr float MinDuration = 3.0f;
@@ -37,7 +33,7 @@ bool FVoiceReflections::UpdateVoice(uint32 VoiceId, const FWaveInstance& WaveIns
 {
     const USoundBase* Sound = WaveInstance.ActiveSound ? WaveInstance.ActiveSound->GetSound() : nullptr;
     const bool bLong = Sound && (!Sound->IsOneShot() || (Sound->GetDuration() >= MinDuration && Sound->GetDuration() < INDEFINITELY_LOOPING_DURATION));
-    if (!bLong || Gain <= 0.0f || CVarReflectingSounds.GetValueOnAnyThread() <= 0)
+    if (!bLong || Gain <= 0.0f)
     {
         ReleaseVoice(VoiceId);
         return false;
@@ -128,29 +124,19 @@ void FVoiceReflections::Finish(int32 Slot)
     Slots[Slot].bRinging = false;
 }
 
-void FVoiceReflections::PrepareSimulation(IPLSimulator Simulator, const IPLSimulationInputs& Defaults, int32 MaxSources)
+void FVoiceReflections::PrepareSimulation(IPLSimulator Simulator, const IPLSimulationInputs& Defaults, int32 MaxSounds)
 {
-    const int32 NumSlots = FMath::Clamp(CVarReflectingSounds.GetValueOnGameThread(), 0, FMath::Min(MaxSlots, MaxSources));
-
-    // Creating a source allocates its whole response, so do one at a time, and without making the audio threads wait.
-    IPLSource NewSource = nullptr;
-    if (NumSources < NumSlots && NumSources < NumVoices)
-    {
-        IPLSourceSettings SourceSettings{};
-        SourceSettings.flags = IPL_SIMULATIONFLAGS_REFLECTIONS;
-        if (iplSourceCreate(Simulator, &SourceSettings, &NewSource) == IPL_STATUS_SUCCESS)
-        {
-            iplSourceAdd(NewSource, Simulator);
-            iplSimulatorCommit(Simulator);
-        }
-    }
+    const int32 NumSlots = FMath::Clamp(MaxSounds, 0, MaxSlots);
 
     FScopeLock ScopeLock(&Lock);
     if (NewSource)
     {
+        iplSourceAdd(NewSource, Simulator);
+        iplSimulatorCommit(Simulator);
         Slots[NumSources++].Source = NewSource;
+        NewSource = nullptr;
     }
-    NumVoices = Voices.Num();
+    bNeedsSource = NumSources < FMath::Min(NumSlots, Voices.Num());
 
     // The last simulation has finished, so its results can be used.
     for (FSlot& Slot : Slots)
@@ -210,6 +196,30 @@ void FVoiceReflections::PrepareSimulation(IPLSimulator Simulator, const IPLSimul
     }
 }
 
+void FVoiceReflections::CreateSource(IPLSimulator Simulator)
+{
+    if (bNeedsSource)
+    {
+        IPLSourceSettings SourceSettings{};
+        SourceSettings.flags = IPL_SIMULATIONFLAGS_REFLECTIONS;
+        iplSourceCreate(Simulator, &SourceSettings, &NewSource);
+        bNeedsSource = false;
+    }
+}
+
+void FVoiceReflections::MoveToSimulator(IPLSimulator From, IPLSimulator To)
+{
+    FScopeLock ScopeLock(&Lock);
+    for (FSlot& Slot : Slots)
+    {
+        if (Slot.Source)
+        {
+            iplSourceRemove(Slot.Source, From);
+            iplSourceAdd(Slot.Source, To);
+        }
+    }
+}
+
 void FVoiceReflections::ShutDown(IPLSimulator Simulator)
 {
     FScopeLock ScopeLock(&Lock);
@@ -223,8 +233,9 @@ void FVoiceReflections::ShutDown(IPLSimulator Simulator)
         }
         Slot = FSlot();
     }
+    iplSourceRelease(&NewSource);
     NumSources = 0;
-    NumVoices = 0;
+    bNeedsSource = false;
 }
 
 }

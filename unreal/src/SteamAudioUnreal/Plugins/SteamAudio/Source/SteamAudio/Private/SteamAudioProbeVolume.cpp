@@ -63,6 +63,17 @@ bool ASteamAudioProbeVolume::CanEditChange(const FProperty* InProperty) const
 }
 #endif
 
+void ASteamAudioProbeVolume::SetSimulator(IPLSimulator NewSimulator)
+{
+    if (Simulator && ProbeBatch)
+    {
+        iplSimulatorRemoveProbeBatch(Simulator, ProbeBatch);
+        iplSimulatorRelease(&Simulator);
+        Simulator = iplSimulatorRetain(NewSimulator);
+        iplSimulatorAddProbeBatch(Simulator, ProbeBatch);
+    }
+}
+
 void ASteamAudioProbeVolume::BeginPlay()
 {
 	Super::BeginPlay();

@@ -170,6 +170,11 @@ protected:
      * Inherited from UActorComponent
      */
 
+public:
+    /** Moves the source to another simulator. */
+    void SetSimulator(IPLSimulator NewSimulator);
+
+protected:
     /** Called when the component has been initialized. */
     virtual void BeginPlay() override;
 

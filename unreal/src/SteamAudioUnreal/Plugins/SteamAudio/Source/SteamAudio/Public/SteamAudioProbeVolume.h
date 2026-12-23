@@ -163,6 +163,11 @@ protected:
      * Inherited from AActor
      */
 
+public:
+    /** Moves the probes to another simulator. */
+    void SetSimulator(IPLSimulator NewSimulator);
+
+protected:
     /** Called when the actor has been initialized. */
     virtual void BeginPlay() override;
 

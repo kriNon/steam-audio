@@ -224,6 +224,15 @@ private:
     /** The Steam Audio Simulator object. */
     IPLSimulator Simulator;
 
+    /** The quality level that Simulator was created for. */
+    int32 SimulatorQuality;
+
+    /** Creates a simulator for a quality level. */
+    IPLSimulator CreateSimulator(int32 QualityLevel);
+
+    /** Replaces the simulator with one for another quality level. It has to be idle. */
+    void ChangeSimulatorQuality(int32 QualityLevel);
+
     /** True if we've attempted to initialize Steam Audio. */
     bool bInitializationAttempted;
 

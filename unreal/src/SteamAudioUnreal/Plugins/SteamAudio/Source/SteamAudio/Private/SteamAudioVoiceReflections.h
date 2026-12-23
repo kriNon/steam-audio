@@ -62,7 +62,14 @@ public:
     void Finish(int32 Slot);
 
     /** Game thread, while the simulator is idle: gives slots to voices, and tells the simulator where they are. */
-    void PrepareSimulation(IPLSimulator Simulator, const IPLSimulationInputs& Defaults, int32 MaxSources);
+    void PrepareSimulation(IPLSimulator Simulator, const IPLSimulationInputs& Defaults, int32 MaxSounds);
+
+    /** Simulation thread: creates a source for another slot if it is needed. This allocates a whole response, which takes
+        milliseconds. The next call to PrepareSimulation uses it. */
+    void CreateSource(IPLSimulator Simulator);
+
+    /** Game thread, while both simulators are idle. */
+    void MoveToSimulator(IPLSimulator From, IPLSimulator To);
 
     /** Game thread, while the simulator is idle. */
     void ShutDown(IPLSimulator Simulator);
@@ -98,9 +105,12 @@ private:
     TMap<uint32, FVoice> Voices;
     FSlot Slots[MaxSlots];
 
-    /** Game thread: number of slots that have a source, and of voices that wanted one at the last simulation. */
+    /** Number of slots that have a source. */
     int32 NumSources = 0;
-    int32 NumVoices = 0;
+
+    /** Only the simulation thread uses these while it runs, and only the game thread while it is idle. */
+    bool bNeedsSource = false;
+    IPLSource NewSource = nullptr;
 };
 
 }

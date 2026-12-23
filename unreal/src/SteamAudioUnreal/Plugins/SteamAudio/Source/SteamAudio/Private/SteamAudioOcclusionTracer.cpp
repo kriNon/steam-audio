@@ -16,6 +16,7 @@
 
 #include "SteamAudioOcclusionTracer.h"
 #include "SteamAudioManager.h"
+#include "SteamAudioQuality.h"
 
 namespace SteamAudio {
 
@@ -147,7 +148,7 @@ FOcclusionResult FOcclusionTracer::Trace(FSteamAudioManager& Manager, const IPLV
     Inputs.directFlags = static_cast<IPLDirectSimulationFlags>(IPL_DIRECTSIMULATIONFLAGS_OCCLUSION | IPL_DIRECTSIMULATIONFLAGS_TRANSMISSION);
     Inputs.occlusionType = IPL_OCCLUSIONTYPE_VOLUMETRIC;
     Inputs.occlusionRadius = SourceRadius;
-    Inputs.numOcclusionSamples = Manager.GetSteamAudioSettings().MaxOcclusionSamples;
+    Inputs.numOcclusionSamples = FQuality::Get(FQuality::GetLevel(), Manager.GetSteamAudioSettings()).OcclusionSamples;
     Inputs.numTransmissionRays = TransmissionSurfaces;
     const IPLDirectEffectParams Direct = Run(Inputs, Start, Listener);
     Result.Visible = Direct.occlusion;

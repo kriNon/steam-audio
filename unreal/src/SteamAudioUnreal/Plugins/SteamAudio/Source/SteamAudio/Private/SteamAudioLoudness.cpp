@@ -20,6 +20,7 @@
 #include "Sound/SoundBase.h"
 #include "SteamAudioLoudnessPlugin.h"
 #include "SteamAudioManager.h"
+#include "SteamAudioQuality.h"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // USteamAudioLoudnessSettings
@@ -77,6 +78,12 @@ void FSteamAudioLoudnessPlugin::GetSourceDataOverrides(const uint32 SourceId, co
     {
         // The engine sends to the reverb after attenuation and occlusion, so walls muffle the reverb as well.
         InOutWaveInstance->bReverb = true;
+        if (FQuality::GetLevel() == FQuality::Low)
+        {
+            InOutWaveInstance->ReverbSendLevel = 0.0f;
+            FSteamAudioModule::GetManager().GetVoiceReflections().ReleaseVoice(SourceId);
+            return;
+        }
         InOutWaveInstance->ReverbSendLevel = Settings->GetReverbSend(Loudness->LoudnessDb, Distance);
 
         // Reflections of single sounds are simulated from the sound itself, so undo all of its distance.
