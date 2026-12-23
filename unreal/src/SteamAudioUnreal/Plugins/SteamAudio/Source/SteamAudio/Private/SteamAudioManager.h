@@ -171,6 +171,9 @@ public:
     /** Unregisters a Steam Audio Source component from simulation. */
     void RemoveSource(USteamAudioSourceComponent* Source);
 
+    /** True if any Steam Audio Source components are registered. Safe to call on any thread. */
+    bool HasSources() const { return NumSources > 0; }
+
     /** Registers a Steam Audio Listener component for simulation. */
     void AddListener(USteamAudioListenerComponent* Listener);
 
@@ -234,6 +237,9 @@ private:
 
     /** Steam Audio Source components that are currently registered for simulation. */
     TSet<USteamAudioSourceComponent*> Sources;
+
+    /** Size of Sources, for other threads. */
+    std::atomic<int> NumSources = 0;
 
     /** Steam Audio Listener components that are currently registered for simulation. */
     TSet<USteamAudioListenerComponent*> Listeners;

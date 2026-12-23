@@ -22,6 +22,9 @@
 #include "SteamAudioManager.h"
 #include "SteamAudioOcclusionSettings.h"
 #include "SteamAudioSourceComponent.h"
+#include "ProfilingDebugging/CsvProfiler.h"
+
+CSV_DECLARE_CATEGORY_EXTERN(SteamAudio);
 
 namespace SteamAudio {
 
@@ -42,6 +45,8 @@ FSteamAudioOcclusionSource::FSteamAudioOcclusionSource()
     , InBuffer()
     , OutBuffer()
     , PrevNumChannels(0)
+    , FramesUntilTrace(0)
+    , bHasTraced(false)
 {}
 
 FSteamAudioOcclusionSource::~FSteamAudioOcclusionSource()
@@ -62,6 +67,10 @@ void FSteamAudioOcclusionSource::Reset()
     }
 
     ClearBuffers();
+
+    Occlusion = FOcclusionResult();
+    FramesUntilTrace = 0;
+    bHasTraced = false;
 }
 
 void FSteamAudioOcclusionSource::ClearBuffers()
@@ -170,6 +179,50 @@ void FSteamAudioOcclusionPlugin::OnReleaseSource(const uint32 SourceId)
 {
     FSteamAudioOcclusionSource& Source = Sources[SourceId];
     Source.Reset();
+    // Don't keep the scene of an old level alive while the voice is unused. This may destroy that scene, so it needs the
+    // lock. If the scene is changing right now, keep it until the voice is used again instead of holding up the audio.
+    FRWLock& SceneLock = FSteamAudioModule::GetManager().GetSceneLock();
+    if (SceneLock.TryReadLock())
+    {
+        Source.Tracer.Release();
+        SceneLock.ReadUnlock();
+    }
+}
+
+void FSteamAudioOcclusionPlugin::UpdateOcclusion(FSteamAudioOcclusionSource& Source, const IPLVector3& SourcePosition, const IPLVector3& ListenerPosition)
+{
+    constexpr float TraceInterval = 0.05f;
+    constexpr double MaxWaitSeconds = 0.003;
+
+    Source.FramesUntilTrace -= AudioSettings.frameSize;
+    if (Source.FramesUntilTrace > 0)
+        return;
+
+    FSteamAudioManager& Manager = FSteamAudioModule::GetManager();
+    if (!Manager.IsInitialized())
+        return;
+
+    CSV_SCOPED_TIMING_STAT(SteamAudio, TraceOcclusion);
+
+    // The scene is locked for a few milliseconds while it changes. Later blocks can use the last result and try again,
+    // but a sound shouldn't start at full volume behind a wall, so wait a moment before the first.
+    bool bLocked = Manager.GetSceneLock().TryReadLock();
+    if (!bLocked && !Source.bHasTraced)
+    {
+        const double Deadline = FPlatformTime::Seconds() + MaxWaitSeconds;
+        while (!bLocked && FPlatformTime::Seconds() < Deadline)
+        {
+            FPlatformProcess::YieldCycles(2000);
+            bLocked = Manager.GetSceneLock().TryReadLock();
+        }
+    }
+    if (!bLocked)
+        return;
+
+    Source.Occlusion = Source.Tracer.Trace(Manager, SourcePosition, ListenerPosition);
+    Manager.GetSceneLock().ReadUnlock();
+    Source.bHasTraced = true;
+    Source.FramesUntilTrace = FMath::RoundToInt(TraceInterval * AudioSettings.samplingRate);
 }
 
 void FSteamAudioOcclusionPlugin::ProcessAudio(const FAudioPluginSourceInputData& InputData, FAudioPluginSourceOutputData& OutputData)
@@ -249,22 +302,27 @@ void FSteamAudioOcclusionPlugin::ProcessAudio(const FAudioPluginSourceInputData&
             Params.directivity = iplDirectivityCalculate(Context, SourceCoordinates, ListenerCoordinates.origin, &DirectivityModel);
         }
 
-        // If enabled, retrieve occlusion (and optionally transmission) values from the actor's Steam Audio Source
-        // component.
+        // If enabled, use the occlusion (and optionally transmission) values of the actor's Steam Audio Source component,
+        // or trace them if it doesn't have one.
         if (Source.bApplyOcclusion)
         {
-            UAudioComponent* AudioComponent = UAudioComponent::GetAudioComponentFromID(InputData.AudioComponentId);
+            UAudioComponent* AudioComponent = FSteamAudioModule::GetManager().HasSources() ? UAudioComponent::GetAudioComponentFromID(InputData.AudioComponentId) : nullptr;
             USteamAudioSourceComponent* SteamAudioSourceComponent = (AudioComponent && AudioComponent->GetOwner()) ? AudioComponent->GetOwner()->FindComponentByClass<USteamAudioSourceComponent>() : nullptr;
 
-            Params.occlusion = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->OcclusionValue : 1.0f;
+            if (!SteamAudioSourceComponent)
+            {
+                UpdateOcclusion(Source, SourceCoordinates.origin, ListenerCoordinates.origin);
+            }
+
+            Params.occlusion = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->OcclusionValue : Source.Occlusion.Visible;
 
             if (Source.bApplyTransmission)
             {
                 Params.transmissionType = static_cast<IPLTransmissionType>(Source.TransmissionType);
 
-                Params.transmission[0] = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->TransmissionLowValue : 1.0f;
-                Params.transmission[1] = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->TransmissionMidValue : 1.0f;
-                Params.transmission[2] = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->TransmissionHighValue : 1.0f;
+                Params.transmission[0] = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->TransmissionLowValue : Source.Occlusion.Transmission[0];
+                Params.transmission[1] = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->TransmissionMidValue : Source.Occlusion.Transmission[1];
+                Params.transmission[2] = (SteamAudioSourceComponent) ? SteamAudioSourceComponent->TransmissionHighValue : Source.Occlusion.Transmission[2];
             }
         }
 

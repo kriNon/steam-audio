@@ -42,6 +42,7 @@
 #include "SteamAudioDynamicObjectComponent.h"
 #include "SteamAudioGeometryComponent.h"
 #include "SteamAudioManager.h"
+#include "SteamAudioOcclusionTracer.h"
 #include "SteamAudioSettings.h"
 #include "SteamAudioStaticMeshActor.h"
 #include "Tasks/Task.h"
@@ -445,8 +446,6 @@ public:
                 Manager.QueueSceneUpdate([&Manager](IPLScene& Scene) { GPlacedMeshes.Apply({}, Scene, Manager); });
             }
         }
-        iplSourceRelease(&TraceSource);
-        iplSimulatorRelease(&TraceSimulator);
     }
 
     void Tick()
@@ -513,38 +512,8 @@ public:
         {
             return false;
         }
-        if (!TraceSimulator)
-        {
-            IPLSimulationSettings Settings = Manager.GetRealTimeSettings(IPL_SIMULATIONFLAGS_DIRECT);
-            IPLSourceSettings SourceSettings{ IPL_SIMULATIONFLAGS_DIRECT };
-            if (iplSimulatorCreate(Manager.GetContext(), &Settings, &TraceSimulator) != IPL_STATUS_SUCCESS ||
-                iplSourceCreate(TraceSimulator, &SourceSettings, &TraceSource) != IPL_STATUS_SUCCESS)
-            {
-                return false;
-            }
-            iplSourceAdd(TraceSource, TraceSimulator);
-        }
-
         FReadScopeLock Lock(Manager.GetSceneLock());
-        iplSimulatorSetScene(TraceSimulator, Manager.GetScene());
-        iplSimulatorCommit(TraceSimulator);
-        IPLSimulationSharedInputs Shared{};
-        Shared.listener.ahead = { 0, 0, -1 };
-        Shared.listener.up = { 0, 1, 0 };
-        Shared.listener.right = { 1, 0, 0 };
-        IPLSimulationInputs Inputs{};
-        Inputs.flags = IPL_SIMULATIONFLAGS_DIRECT;
-        Inputs.directFlags = IPL_DIRECTSIMULATIONFLAGS_OCCLUSION;
-        Inputs.occlusionType = IPL_OCCLUSIONTYPE_RAYCAST;
-        Inputs.source = Shared.listener;
-        Inputs.source.origin = ConvertVector(From);
-        Shared.listener.origin = ConvertVector(To);
-        iplSimulatorSetSharedInputs(TraceSimulator, IPL_SIMULATIONFLAGS_DIRECT, &Shared);
-        iplSourceSetInputs(TraceSource, IPL_SIMULATIONFLAGS_DIRECT, &Inputs);
-        iplSimulatorRunDirect(TraceSimulator);
-        IPLSimulationOutputs Outputs{};
-        iplSourceGetOutputs(TraceSource, IPL_SIMULATIONFLAGS_DIRECT, &Outputs);
-        return Outputs.direct.occlusion < 0.5f;
+        return Tracer.IsBlocked(Manager, ConvertVector(From), ConvertVector(To));
     }
 
 private:
@@ -587,8 +556,7 @@ private:
     FDelegateHandle CreateHandle;
     FDelegateHandle DestroyHandle;
     FDelegateHandle ShutDownHandle;
-    IPLSimulator TraceSimulator = nullptr;
-    IPLSource TraceSource = nullptr;
+    FOcclusionTracer Tracer;
 
     static inline FSceneCollector* Active = nullptr;
     static inline uint32 NextId = 1;
@@ -613,8 +581,7 @@ private:
         UE::Tasks::Wait(Builds);
         Builds.Reset();
         GPlacedMeshes.Reset();
-        iplSourceRelease(&TraceSource);
-        iplSimulatorRelease(&TraceSimulator);
+        Tracer.Release();
         MeshCache.Reset();
         for (auto& Pair : Bodies)
         {

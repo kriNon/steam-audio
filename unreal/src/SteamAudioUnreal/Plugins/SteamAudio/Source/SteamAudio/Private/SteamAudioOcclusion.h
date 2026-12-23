@@ -18,6 +18,7 @@
 
 #include "SteamAudioModule.h"
 #include "SteamAudioOcclusionSettings.h"
+#include "SteamAudioOcclusionTracer.h"
 
 namespace SteamAudio {
 
@@ -52,6 +53,18 @@ struct FSteamAudioOcclusionSource
     IPLAudioBuffer OutBuffer;
 
     int PrevNumChannels;
+
+    /** Traces rays for this voice. */
+    FOcclusionTracer Tracer;
+
+    /** Result of the last trace. */
+    FOcclusionResult Occlusion;
+
+    /** Frames of audio until the next trace. */
+    int FramesUntilTrace;
+
+    /** False until the first trace, which has to be done before anything is heard. */
+    bool bHasTraced;
 
     void Reset();
 
@@ -88,6 +101,9 @@ public:
 private:
     /** Audio pipeline settings. */
     IPLAudioSettings AudioSettings;
+
+    /** Traces occlusion for a voice, if it is due. */
+    void UpdateOcclusion(FSteamAudioOcclusionSource& Source, const IPLVector3& SourcePosition, const IPLVector3& ListenerPosition);
 
     /** Lazy-initialized state for as many sources as we can render simultaneously. */
     TArray<FSteamAudioOcclusionSource> Sources;

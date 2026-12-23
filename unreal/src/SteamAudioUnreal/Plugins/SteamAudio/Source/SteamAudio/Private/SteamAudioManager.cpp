@@ -487,6 +487,12 @@ void FSteamAudioManager::ShutDownSteamAudio(bool bResetFlags /* = true */)
     if (!bInitializationAttempted)
         return;
 
+    {
+        // Voices may be tracing on the audio threads. Once they let go of the lock, this stops them from starting again.
+        FWriteScopeLock Lock(SceneLock);
+        bInitializationSucceded = false;
+    }
+
     IAudioEngineState* AudioEngineState = FSteamAudioModule::GetAudioEngineState();
     if (AudioEngineState)
     {
@@ -505,11 +511,10 @@ void FSteamAudioManager::ShutDownSteamAudio(bool bResetFlags /* = true */)
         SimulationUpdateTimeElapsed = 0.0f;
     }
 
-    OnShutDown.Broadcast();
     PendingSceneUpdate.Reset();
     bSceneChanged = false;
-
     iplSimulatorRelease(&Simulator);
+    OnShutDown.Broadcast();
     iplSceneRelease(&Scene);
     iplTrueAudioNextDeviceRelease(&TrueAudioNextDevice);
     iplRadeonRaysDeviceRelease(&RadeonRaysDevice);
@@ -678,12 +683,14 @@ void FSteamAudioManager::AddSource(USteamAudioSourceComponent* Source)
 {
     check(Source);
     Sources.Add(Source);
+    NumSources = Sources.Num();
 }
 
 void FSteamAudioManager::RemoveSource(USteamAudioSourceComponent* Source)
 {
     check(Source);
     Sources.Remove(Source);
+    NumSources = Sources.Num();
 }
 
 void FSteamAudioManager::AddListener(USteamAudioListenerComponent* Listener)

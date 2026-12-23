@@ -67,12 +67,12 @@ public:
     float DipolePower;
 
     /** If true, attenuation due to occlusion will be applied. The occlusion attenuation value is provided by the
-        Steam Audio Source component. */
+        Steam Audio Source component if the actor has one, and is traced for each voice otherwise. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = OcclusionSettings)
     bool bApplyOcclusion;
 
     /** If true, attenuation due to transmission will be applied. The transmission attenuation value is provided by the
-        Steam Audio Source component. */
+        Steam Audio Source component if the actor has one, and is traced for each voice otherwise. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = OcclusionSettings)
     bool bApplyTransmission;
 
