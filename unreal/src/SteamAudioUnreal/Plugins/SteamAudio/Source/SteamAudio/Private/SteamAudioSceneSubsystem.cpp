@@ -22,7 +22,6 @@
 #include "Chaos/TriangleMeshImplicitObject.h"
 #include "Components/BrushComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Components/LineBatchComponent.h"
 #include "Components/ShapeComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
@@ -39,6 +38,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "SteamAudioCommon.h"
+#include "SteamAudioDebugLinesComponent.h"
 #include "SteamAudioDynamicObjectComponent.h"
 #include "SteamAudioGeometryComponent.h"
 #include "SteamAudioManager.h"
@@ -46,6 +46,7 @@
 #include "SteamAudioSettings.h"
 #include "SteamAudioStaticMeshActor.h"
 #include "Tasks/Task.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectIterator.h"
 
 CSV_DECLARE_CATEGORY_EXTERN(SteamAudio);
@@ -435,6 +436,9 @@ public:
     {
         UActorComponent::GlobalCreatePhysicsDelegate.Remove(CreateHandle);
         UActorComponent::GlobalDestroyPhysicsDelegate.Remove(DestroyHandle);
+#if ENABLE_DRAW_DEBUG
+        RemoveDrawnGeometry();
+#endif
         FSteamAudioManager& Manager = FSteamAudioModule::GetManager();
         Manager.OnShutDown.Remove(ShutDownHandle);
         UE::Tasks::Wait(Builds);
@@ -553,6 +557,7 @@ private:
     bool bPlacementChanged = false;
     double NextUpdate = 0.0;
     double NextDraw = 0.0;
+    TStrongObjectPtr<USteamAudioDebugLinesComponent> DrawnGeometry;
     FDelegateHandle CreateHandle;
     FDelegateHandle DestroyHandle;
     FDelegateHandle ShutDownHandle;
@@ -1125,7 +1130,12 @@ private:
 #if ENABLE_DRAW_DEBUG
     void DrawGeometry(FSteamAudioManager& Manager, double Now)
     {
-        if (!CVarDrawGeometry.GetValueOnGameThread() || Now < NextDraw)
+        if (!CVarDrawGeometry.GetValueOnGameThread())
+        {
+            RemoveDrawnGeometry();
+            return;
+        }
+        if (Now < NextDraw)
         {
             return;
         }
@@ -1150,14 +1160,25 @@ private:
                 {
                     for (int32 Edge = 0; Edge < 3; ++Edge)
                     {
-                        Lines.Emplace(Body.PlacedTransform.TransformPosition(FVector(Corners[Edge])), Body.PlacedTransform.TransformPosition(FVector(Corners[(Edge + 1) % 3])), Color, 1.5f * Interval, 0.0f, SDPG_World);
+                        Lines.Emplace(Body.PlacedTransform.TransformPosition(FVector(Corners[Edge])), Body.PlacedTransform.TransformPosition(FVector(Corners[(Edge + 1) % 3])), Color, 0.0f, 0.0f, SDPG_World);
                     }
                 }
             }
         }
-        if (ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::World))
+        if (!DrawnGeometry)
         {
-            Batcher->DrawLines(Lines);
+            DrawnGeometry.Reset(NewObject<USteamAudioDebugLinesComponent>());
+            DrawnGeometry->RegisterComponentWithWorld(World);
+        }
+        DrawnGeometry->SetLines(MoveTemp(Lines));
+    }
+
+    void RemoveDrawnGeometry()
+    {
+        if (DrawnGeometry)
+        {
+            DrawnGeometry->DestroyComponent();
+            DrawnGeometry.Reset();
         }
     }
 #endif
