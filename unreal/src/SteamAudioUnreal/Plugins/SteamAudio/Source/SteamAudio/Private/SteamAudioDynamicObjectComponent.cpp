@@ -69,7 +69,9 @@ void USteamAudioDynamicObjectComponent::BeginPlay()
         return;
     }
 
+    FWriteScopeLock Lock(Manager.GetSceneLock());
     iplInstancedMeshAdd(InstancedMesh, Scene);
+    Manager.AddExportedGeometry(1);
 }
 
 void USteamAudioDynamicObjectComponent::BeginDestroy()
@@ -80,6 +82,8 @@ void USteamAudioDynamicObjectComponent::BeginDestroy()
 
     if (Scene && InstancedMesh)
     {
+        FWriteScopeLock Lock(Manager.GetSceneLock());
+        Manager.AddExportedGeometry(-1);
         iplInstancedMeshRemove(InstancedMesh, Scene);
         Manager.UnloadDynamicObject(this);
         iplInstancedMeshRelease(&InstancedMesh);
@@ -94,7 +98,10 @@ void USteamAudioDynamicObjectComponent::OnTransformUpdated(USceneComponent* Upda
         FTransform RootComponentTransform = GetOwner()->GetRootComponent()->GetComponentTransform();
         RootComponentTransform.SetTranslation(GetOwner()->GetComponentsBoundingBox().GetCenter());
         IPLMatrix4x4 Transform = SteamAudio::ConvertTransform(RootComponentTransform);
+        SteamAudio::FSteamAudioManager& Manager = SteamAudio::FSteamAudioModule::GetManager();
+        FWriteScopeLock Lock(Manager.GetSceneLock());
         iplInstancedMeshUpdateTransform(InstancedMesh, Scene, Transform);
+        Manager.MarkSceneChanged();
     }
 }
 

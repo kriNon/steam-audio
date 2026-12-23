@@ -53,7 +53,9 @@ void ASteamAudioStaticMeshActor::BeginPlay()
         return;
     }
 
+    FWriteScopeLock Lock(Manager.GetSceneLock());
     iplStaticMeshAdd(StaticMesh, Scene);
+    Manager.AddExportedGeometry(1);
 }
 
 void ASteamAudioStaticMeshActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -62,6 +64,8 @@ void ASteamAudioStaticMeshActor::EndPlay(const EEndPlayReason::Type EndPlayReaso
 
     if (Scene && StaticMesh)
     {
+        FWriteScopeLock Lock(Manager.GetSceneLock());
+        Manager.AddExportedGeometry(-1);
         iplStaticMeshRemove(StaticMesh, Scene);
         iplStaticMeshRelease(&StaticMesh);
         iplSceneRelease(&Scene);

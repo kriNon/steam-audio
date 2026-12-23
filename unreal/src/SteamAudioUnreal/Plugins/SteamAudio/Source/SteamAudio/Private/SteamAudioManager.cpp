@@ -28,6 +28,9 @@
 #include "SteamAudioSourceComponent.h"
 #include "SteamAudioStaticMeshActor.h"
 #include "SOFAFile.h"
+#include "ProfilingDebugging/CsvProfiler.h"
+
+CSV_DEFINE_CATEGORY(SteamAudio, true);
 
 namespace SteamAudio {
 
@@ -356,6 +359,9 @@ bool FSteamAudioManager::InitializeSteamAudio(EManagerInitReason Reason)
         return false;
     }
 
+    // Rays can only be traced against a scene that has been committed.
+    iplSceneCommit(Scene);
+
     if (Reason == EManagerInitReason::BAKING || Reason == EManagerInitReason::PLAYING)
     {
         // Set up communication with the audio engine.
@@ -498,6 +504,10 @@ void FSteamAudioManager::ShutDownSteamAudio(bool bResetFlags /* = true */)
         ThreadPoolIdle = true;
         SimulationUpdateTimeElapsed = 0.0f;
     }
+
+    OnShutDown.Broadcast();
+    PendingSceneUpdate.Reset();
+    bSceneChanged = false;
 
     iplSimulatorRelease(&Simulator);
     iplSceneRelease(&Scene);
@@ -693,15 +703,22 @@ TStatId FSteamAudioManager::GetStatId() const
     RETURN_QUICK_DECLARE_CYCLE_STAT(FSteamAudioManager, STATGROUP_Tickables);
 }
 
+void FSteamAudioManager::QueueSceneUpdate(TUniqueFunction<void(IPLScene&)> Update)
+{
+    check(IsInGameThread());
+    PendingSceneUpdate = MoveTemp(Update);
+    bSceneChanged = true;
+}
+
 void FSteamAudioManager::Tick(float DeltaTime)
 {
+    CSV_SCOPED_TIMING_STAT(SteamAudio, ManagerTick);
+
     if (!InitializeSteamAudio(EManagerInitReason::PLAYING))
         return;
 
     if (ThreadPool && ThreadPoolIdle)
     {
-        iplSceneCommit(Scene);
-
         iplSimulatorSetScene(Simulator, Scene);
         iplSimulatorCommit(Simulator);
     }
@@ -718,24 +735,38 @@ void FSteamAudioManager::Tick(float DeltaTime)
 
     iplSimulatorSetSharedInputs(Simulator, IPL_SIMULATIONFLAGS_DIRECT, &SharedInputs);
 
-    for (USteamAudioSourceComponent* Source : Sources)
+    // If the scene is being changed, keep the previous results for a frame instead of waiting.
+    if (Sources.Num() > 0 && SceneLock.TryReadLock())
     {
-        Source->SetInputs(IPL_SIMULATIONFLAGS_DIRECT);
-    }
+        for (USteamAudioSourceComponent* Source : Sources)
+        {
+            Source->SetInputs(IPL_SIMULATIONFLAGS_DIRECT);
+        }
 
-    iplSimulatorRunDirect(Simulator);
+        iplSimulatorRunDirect(Simulator);
 
-    for (USteamAudioSourceComponent* Source : Sources)
-    {
-        Source->UpdateOutputs(IPL_SIMULATIONFLAGS_DIRECT);
+        for (USteamAudioSourceComponent* Source : Sources)
+        {
+            Source->UpdateOutputs(IPL_SIMULATIONFLAGS_DIRECT);
+        }
+
+        SceneLock.ReadUnlock();
     }
 
     SimulationUpdateTimeElapsed += DeltaTime;
-    if (SimulationUpdateTimeElapsed < SteamAudioSettings.SimulationUpdateInterval)
+    if (!ThreadPool || !ThreadPoolIdle)
         return;
 
-    if (ThreadPool && ThreadPoolIdle)
+    const bool bUpdateScene = bSceneChanged.exchange(false);
+    const bool bSimulate = SimulationUpdateTimeElapsed >= SteamAudioSettings.SimulationUpdateInterval && (Sources.Num() > 0 || Listeners.Num() > 0) &&
+        (!bShouldInitOpenCL || OpenCLDevice); // May cause a crash when OpenCL device is not initialized
+    if (!bUpdateScene && !bSimulate)
+        return;
+
+    if (bSimulate)
     {
+        SimulationUpdateTimeElapsed = 0.0f;
+
         for (USteamAudioSourceComponent* Source : Sources)
         {
             Source->UpdateOutputs(static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_REFLECTIONS | IPL_SIMULATIONFLAGS_PATHING));
@@ -757,17 +788,36 @@ void FSteamAudioManager::Tick(float DeltaTime)
         {
             Listener->SetInputs();
         }
+    }
 
-        ThreadPoolIdle = false;
+    ThreadPoolIdle = false;
 
-        if (!bShouldInitOpenCL || (bShouldInitOpenCL && OpenCLDevice))
-        AsyncPool(*ThreadPool, [this] // May cause a crash when OpenCL device is not initialized
+    AsyncPool(*ThreadPool, [this, bUpdateScene, bSimulate, Update = MoveTemp(PendingSceneUpdate)]
+    {
+        if (bUpdateScene)
         {
+            TRACE_CPUPROFILER_EVENT_SCOPE(SteamAudio_UpdateScene);
+            CSV_SCOPED_TIMING_STAT(SteamAudio, UpdateSceneWorker);
+            FWriteScopeLock Lock(SceneLock);
+            if (Update)
+            {
+                Update(Scene);
+            }
+            iplSceneCommit(Scene);
+            iplSimulatorSetScene(Simulator, Scene);
+        }
+
+        if (bSimulate)
+        {
+            TRACE_CPUPROFILER_EVENT_SCOPE(SteamAudio_Simulate);
+            CSV_SCOPED_TIMING_STAT(SteamAudio, SimulateWorker);
+            FReadScopeLock Lock(SceneLock);
             iplSimulatorRunReflections(Simulator);
             iplSimulatorRunPathing(Simulator);
-            ThreadPoolIdle = true;
-        });
-    }
+        }
+
+        ThreadPoolIdle = true;
+    });
 }
 
 void FSteamAudioManager::LogCallback(IPLLogLevel Level, IPLstring Message)

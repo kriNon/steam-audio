@@ -914,7 +914,9 @@ void ExportDynamicObjectRuntime(USteamAudioDynamicObjectComponent* DynamicObject
                 return;
             }
 
+            FWriteScopeLock Lock(Manager.GetSceneLock());
             iplInstancedMeshAdd(InstancedMesh, Scene);
+            Manager.AddExportedGeometry(1);
         });
 }
 
@@ -986,6 +988,7 @@ void UpdateStaticGeometryForLevel(UWorld* World, ULevel* Level, IPLStaticMesh& O
                 return;
             }
 
+            FWriteScopeLock Lock(Manager.GetSceneLock());
             iplStaticMeshAdd(StaticMesh, Scene);
             iplSceneCommit(Scene);
 
@@ -1048,6 +1051,7 @@ void UpdateStaticMeshMaterial(UWorld* World, ULevel* Level, IPLStaticMesh Static
                 return;
 
             FSteamAudioManager& Manager = FSteamAudioModule::GetManager();
+            FWriteScopeLock Lock(Manager.GetSceneLock());
             iplStaticMeshSetMaterial(StaticMesh, Manager.GetScene(), &SteamAudioMaterial, ExportIndex);
             iplSceneCommit(Manager.GetScene());
         });

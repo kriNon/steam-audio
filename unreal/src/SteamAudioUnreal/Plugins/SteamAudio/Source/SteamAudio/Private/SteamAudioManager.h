@@ -99,6 +99,26 @@ public:
     FSteamAudioSettings GetSteamAudioSettings() const { return SteamAudioSettings; }
     bool IsInitialized() const { return bInitializationSucceded; }
 
+    /** Hold for reading while tracing rays, and for writing while changing the scene. */
+    FRWLock& GetSceneLock() { return SceneLock; }
+
+    /** Changes the scene on the simulation thread as soon as that is idle, then commits it. The function may replace the
+        scene. An update that hasn't started yet is dropped, so each one has to be complete. Game thread only. */
+    void QueueSceneUpdate(TUniqueFunction<void(IPLScene&)> Update);
+
+    /** True until the last queued update has been committed. Game thread only. */
+    bool IsSceneUpdatePending() const { return bSceneChanged || !ThreadPoolIdle; }
+
+    /** Call after changing the scene directly, so that it gets committed. */
+    void MarkSceneChanged() { bSceneChanged = true; }
+
+    /** Counts exported geometry, which is added to the scene directly and so ties us to that scene. */
+    void AddExportedGeometry(int Delta) { NumExportedGeometry += Delta; bSceneChanged = true; }
+    bool HasExportedGeometry() const { return NumExportedGeometry > 0; }
+
+    /** Called when shutting down, while the scene still exists and nothing is using it. */
+    FSimpleMulticastDelegate OnShutDown;
+
     /** Creates empty IPLScene based on active scene settings. */
     bool CreateEmptyScene(IPLScene& SubScene);
 
@@ -229,6 +249,18 @@ private:
 
     /** If true, the simulation thread is idle. */
     std::atomic<bool> ThreadPoolIdle;
+
+    /** Guards the scene. Rays are traced on the game, audio and simulation threads. */
+    FRWLock SceneLock;
+
+    /** The next change to make to the scene. */
+    TUniqueFunction<void(IPLScene&)> PendingSceneUpdate;
+
+    /** True if the scene has changes that haven't been committed. Committing takes milliseconds even without any. */
+    std::atomic<bool> bSceneChanged = false;
+
+    /** Number of exported meshes in the scene. */
+    std::atomic<int> NumExportedGeometry = 0;
 
     /** Called by Steam Audio, writes Steam Audio log messages to the Unreal log. */
     static void IPLCALL LogCallback(IPLLogLevel Level, IPLstring Message);

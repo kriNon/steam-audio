@@ -29,7 +29,9 @@ public class SteamAudio : ModuleRules
             "Projects",
             "Landscape",
             "AudioMixer",
-            "AudioExtensions"
+            "AudioExtensions",
+            "Chaos",
+            "PhysicsCore"
         });
 
         PublicDependencyModuleNames.AddRange(new string[] {

@@ -194,7 +194,7 @@ public:
     UPROPERTY(GlobalConfig, EditAnywhere, Category = SceneExportSettings, meta = (AllowedClasses = "/Script/SteamAudio.SteamAudioMaterial", DisplayName = "Default BSP Material"))
     FSoftObjectPath DefaultBSPMaterial;
 
-    UPROPERTY(GlobalConfig, EditAnywhere, Category = SteamAudioGeometrySettings, meta = (AllowedClasses = "/Script/PhysicsCore.PhysicalMaterial", DisplayName = "Physics Material To Steam Audio Material Mapping"))
+    UPROPERTY(GlobalConfig, EditAnywhere, Category = SteamAudioGeometrySettings, meta = (AllowedClasses = "/Script/PhysicsCore.PhysicalMaterial,/Script/Engine.MaterialInterface,/Script/Engine.StaticMesh", DisplayName = "Material To Steam Audio Material Mapping", ToolTip = "Physical materials, render materials (also covers their instances) and static meshes. Leave the Steam Audio material empty to let sound through."))
     TMap<FSoftObjectPath, FPhysMatToSteamAudioMatTable_Value> PhysMatToSteamAudioMatTable;
 
     UPROPERTY(GlobalConfig, EditAnywhere, Category = RayTracerSettings)
