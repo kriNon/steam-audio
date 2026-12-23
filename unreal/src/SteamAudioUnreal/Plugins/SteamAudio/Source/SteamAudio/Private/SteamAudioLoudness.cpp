@@ -19,6 +19,7 @@
 #include "Audio.h"
 #include "Sound/SoundBase.h"
 #include "SteamAudioLoudnessPlugin.h"
+#include "SteamAudioManager.h"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // USteamAudioLoudnessSettings
@@ -42,6 +43,19 @@ float USteamAudioLoudnessSettings::GetGain(const USteamAudioLoudness& Loudness, 
     return Fade * FMath::Pow(10.0f, (LevelDb - Loudness.RecordedLevelDb) / 20.0f);
 }
 
+float USteamAudioLoudnessSettings::GetReverbSend(float LoudnessDb, float Distance) const
+{
+    const float DirectDb = GetPlaybackLevelDb(LoudnessDb, Distance);
+
+    // Reflections arrive over a longer path than the direct sound. Use the level at that distance, so that loud sounds are
+    // compressed by what their reverb does at the listener, and undo the distance that the simulated reverb already has.
+    const float ReflectedDb = GetPlaybackLevelDb(LoudnessDb, FMath::Sqrt(FMath::Square(Distance) + FMath::Square(ReverbDistance)));
+    if (DirectDb == -MAX_flt || ReflectedDb == -MAX_flt)
+        return 0.0f;
+
+    return FMath::Pow(10.0f, (ReflectedDb - DirectDb) / 20.0f) * ReverbDistance / 100.0f;
+}
+
 namespace SteamAudio {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -56,7 +70,22 @@ void FSteamAudioLoudnessPlugin::GetSourceDataOverrides(const uint32 SourceId, co
         return;
 
     const float Distance = FVector::Dist(InOutWaveInstance->Location, InListenerTransform.GetTranslation());
-    InOutWaveInstance->SetDistanceAttenuation(GetDefault<USteamAudioLoudnessSettings>()->GetGain(*Loudness, Distance));
+    const USteamAudioLoudnessSettings* Settings = GetDefault<USteamAudioLoudnessSettings>();
+    InOutWaveInstance->SetDistanceAttenuation(Settings->GetGain(*Loudness, Distance));
+
+    if (InOutWaveInstance->ReverbPluginSettings)
+    {
+        // The engine sends to the reverb after attenuation and occlusion, so walls muffle the reverb as well.
+        InOutWaveInstance->bReverb = true;
+        InOutWaveInstance->ReverbSendLevel = Settings->GetReverbSend(Loudness->LoudnessDb, Distance);
+
+        // Reflections of single sounds are simulated from the sound itself, so undo all of its distance.
+        const float SourceGain = InOutWaveInstance->ReverbSendLevel * FMath::Sqrt(FMath::Square(Distance / Settings->ReverbDistance) + 1.0f);
+        if (FSteamAudioModule::GetManager().GetVoiceReflections().UpdateVoice(SourceId, *InOutWaveInstance, Settings->GetPlaybackLevelDb(Loudness->LoudnessDb, Distance), SourceGain))
+        {
+            InOutWaveInstance->ReverbSendLevel = 0.0f;
+        }
+    }
 }
 
 

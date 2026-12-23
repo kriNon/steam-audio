@@ -77,6 +77,11 @@ public:
     UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Loudness", meta = (ClampMin = "100", Units = "cm"))
     float MaxDistance = 500000.0f;
 
+    /** Reverb is simulated for a source at the listener. A source further away than the surfaces that reflect it is sent
+        to the reverb more quietly; this is how far away those surfaces typically are. */
+    UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Loudness", meta = (ClampMin = "100", Units = "cm"))
+    float ReverbDistance = 1000.0f;
+
     virtual FName GetCategoryName() const override { return FName(TEXT("Plugins")); }
 
     /** Playback level in dBFS of a sound with the given level at 1 m, heard from a distance in cm. */
@@ -84,4 +89,7 @@ public:
 
     /** Linear gain that makes an asset play at its real level: inverse distance, curve, and recorded level combined. */
     float GetGain(const USteamAudioLoudness& Loudness, float Distance) const;
+
+    /** How much louder a sound is sent to the listener's reverb than it is heard directly. */
+    float GetReverbSend(float LoudnessDb, float Distance) const;
 };

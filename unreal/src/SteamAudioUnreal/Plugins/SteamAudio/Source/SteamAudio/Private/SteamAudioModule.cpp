@@ -103,16 +103,19 @@ void FSteamAudioModule::StartupModule()
 #if WITH_EDITOR
     FEditorDelegates::PostPIEStarted.AddRaw(this, &FSteamAudioModule::OnPIEStarted);
     FEditorDelegates::EndPIE.AddRaw(this, &FSteamAudioModule::OnEndPIE);
-#else
+#endif
     FCoreDelegates::OnFEngineLoopInitComplete.AddRaw(this, &FSteamAudioModule::OnEngineLoopInitComplete);
     FCoreDelegates::OnEnginePreExit.AddRaw(this, &FSteamAudioModule::OnEnginePreExit);
-#endif
 
     UE_LOG(LogSteamAudio, Log, TEXT("Initialized module SteamAudio."));
 }
 
 void FSteamAudioModule::OnEngineLoopInitComplete()
 {
+    // The editor only plays during PIE. Its binary can also run the game itself, with -game.
+    if (GIsEditor)
+        return;
+
     if (Manager)
     {
         Manager->InitializeSteamAudio(EManagerInitReason::PLAYING);
@@ -123,6 +126,9 @@ void FSteamAudioModule::OnEngineLoopInitComplete()
 
 void FSteamAudioModule::OnEnginePreExit()
 {
+    if (GIsEditor)
+        return;
+
     FScopeLock Lock(&PIEInitCountMutex);
 
     PIEInitCount = 0;

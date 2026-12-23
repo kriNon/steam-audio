@@ -29,6 +29,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Hash/xxhash.h"
 #include "HAL/IConsoleManager.h"
 #include "LandscapeHeightfieldCollisionComponent.h"
@@ -41,6 +42,7 @@
 #include "SteamAudioDebugLinesComponent.h"
 #include "SteamAudioDynamicObjectComponent.h"
 #include "SteamAudioGeometryComponent.h"
+#include "SteamAudioListenerComponent.h"
 #include "SteamAudioManager.h"
 #include "SteamAudioOcclusionTracer.h"
 #include "SteamAudioSettings.h"
@@ -470,6 +472,7 @@ public:
         if (Now >= NextUpdate)
         {
             NextUpdate = Now + UpdateInterval;
+            AddListener(Manager);
             Regroup();
             StartBuilds(Manager, Now);
             PlaceMeshes(Manager);
@@ -556,6 +559,7 @@ private:
     TArray<UE::Tasks::FTask> Builds;
     bool bPlacementChanged = false;
     double NextUpdate = 0.0;
+    TWeakObjectPtr<USteamAudioListenerComponent> ReverbListener;
     double NextDraw = 0.0;
     TStrongObjectPtr<USteamAudioDebugLinesComponent> DrawnGeometry;
     FDelegateHandle CreateHandle;
@@ -1125,6 +1129,22 @@ private:
             }
         }
         Manager.QueueSceneUpdate([Placed = MoveTemp(Placed), &Manager](IPLScene& Scene) { GPlacedMeshes.Apply(Placed, Scene, Manager); });
+    }
+
+    /** Simulates reverb for the local player, unless the project has its own Steam Audio Listener. */
+    void AddListener(FSteamAudioManager& Manager)
+    {
+        if (ReverbListener.IsValid() || Manager.HasListeners())
+        {
+            return;
+        }
+        APlayerController* Player = GEngine->GetFirstLocalPlayerController(World);
+        if (Player && Player->HasActorBegunPlay())
+        {
+            ReverbListener = NewObject<USteamAudioListenerComponent>(Player, NAME_None, RF_Transient);
+            ReverbListener->bSimulateReverb = true;
+            ReverbListener->RegisterComponent();
+        }
     }
 
 #if ENABLE_DRAW_DEBUG

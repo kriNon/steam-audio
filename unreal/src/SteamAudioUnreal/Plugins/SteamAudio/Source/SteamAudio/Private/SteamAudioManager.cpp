@@ -513,6 +513,8 @@ void FSteamAudioManager::ShutDownSteamAudio(bool bResetFlags /* = true */)
 
     PendingSceneUpdate.Reset();
     bSceneChanged = false;
+    bUpdatingScene = false;
+    VoiceReflections.ShutDown(Simulator);
     iplSimulatorRelease(&Simulator);
     OnShutDown.Broadcast();
     iplSceneRelease(&Scene);
@@ -795,9 +797,19 @@ void FSteamAudioManager::Tick(float DeltaTime)
         {
             Listener->SetInputs();
         }
+
+        if (Listeners.Num() > 0)
+        {
+            IPLSimulationInputs Inputs{};
+            Inputs.reverbScale[0] = Inputs.reverbScale[1] = Inputs.reverbScale[2] = 1.0f;
+            Inputs.hybridReverbTransitionTime = SteamAudioSettings.HybridReverbTransitionTime;
+            Inputs.hybridReverbOverlapPercent = SteamAudioSettings.HybridReverbOverlapPercent / 100.0f;
+            VoiceReflections.PrepareSimulation(Simulator, Inputs, SimulationSettings.maxNumSources - Sources.Num() - Listeners.Num());
+        }
     }
 
     ThreadPoolIdle = false;
+    bUpdatingScene = bUpdateScene;
 
     AsyncPool(*ThreadPool, [this, bUpdateScene, bSimulate, Update = MoveTemp(PendingSceneUpdate)]
     {
@@ -812,6 +824,7 @@ void FSteamAudioManager::Tick(float DeltaTime)
             }
             iplSceneCommit(Scene);
             iplSimulatorSetScene(Simulator, Scene);
+            bUpdatingScene = false;
         }
 
         if (bSimulate)

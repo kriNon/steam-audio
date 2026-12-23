@@ -241,6 +241,13 @@ void FSteamAudioReverbPlugin::OnInitSource(const uint32 SourceId, const FName& A
 	Source.bApplyHRTFToReflections = (Settings) ? Settings->bApplyHRTFToReflections : false;
 	Source.ReflectionsMixLevel = (Settings) ? Settings->ReflectionsMixLevel : 1.0f;
 
+    if (!Source.bApplyReflections)
+    {
+        // This voice only uses the submix, so don't spend memory on its own effects.
+        Source.Reset();
+        return;
+    }
+
     IPLContext Context = FSteamAudioModule::GetManager().GetContext();
 
     if (!Source.HRTF)
@@ -354,6 +361,7 @@ void FSteamAudioReverbPlugin::OnReleaseSource(const uint32 SourceId)
 	FSteamAudioReverbSource& Source = Sources[SourceId];
     Source.Reset();
     iplHRTFRelease(&Source.HRTF);
+    FSteamAudioModule::GetManager().GetVoiceReflections().ReleaseVoice(SourceId);
 }
 
 FSoundEffectSubmixPtr FSteamAudioReverbPlugin::GetEffectSubmix()
@@ -436,14 +444,9 @@ USoundSubmix* FSteamAudioReverbPlugin::GetSubmix()
 
 void FSteamAudioReverbPlugin::ProcessSourceAudio(const FAudioPluginSourceInputData& InputData, FAudioPluginSourceOutputData& OutputData)
 {
+    // The engine adds the output, which is silent to begin with, to the dry sound.
     if (!FSteamAudioModule::GetManager().IsSteamAudioEnabled())
-    {
-        for (int32 i = 0; i < OutputData.AudioBuffer.Num(); ++i)
-        {
-            OutputData.AudioBuffer[i] = (*InputData.AudioBuffer)[i];
-        }
         return;
-    }
 
 	FSteamAudioReverbSource& Source = Sources[InputData.SourceId];
     Source.ClearBuffers();
@@ -453,6 +456,10 @@ void FSteamAudioReverbPlugin::ProcessSourceAudio(const FAudioPluginSourceInputDa
 
     float* InBufferData = InputData.AudioBuffer->GetData();
     float* OutBufferData = OutputData.AudioBuffer.GetData();
+
+    FSteamAudioModule::GetManager().GetVoiceReflections().Write(InputData.SourceId, InBufferData, InputData.AudioBuffer->Num() / InputData.NumChannels, InputData.NumChannels);
+    if (!Source.bApplyReflections)
+        return;
 
     IPLContext Context = FSteamAudioModule::GetManager().GetContext();
     IPLSimulationSettings SimulationSettings = FSteamAudioModule::GetManager().GetRealTimeSettings(static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_REFLECTIONS | IPL_SIMULATIONFLAGS_PATHING));
@@ -551,6 +558,7 @@ TAudioReverbPtr FSteamAudioReverbPluginFactory::CreateNewReverbPlugin(FAudioDevi
 
 IPLSource FSteamAudioReverbSubmixPlugin::ReverbSource[2] = { nullptr, nullptr };
 std::atomic<bool> FSteamAudioReverbSubmixPlugin::bNewReverbSourceWritten(false);
+FCriticalSection FSteamAudioReverbSubmixPlugin::ReverbSourceLock;
 
 FSteamAudioReverbSubmixPlugin::FSteamAudioReverbSubmixPlugin()
 	: ReverbPlugin(nullptr)
@@ -585,10 +593,10 @@ void FSteamAudioReverbSubmixPlugin::SetReverbPlugin(SteamAudio::FSteamAudioRever
 	ReverbPlugin = Plugin;
 }
 
-void FSteamAudioReverbSubmixPlugin::LazyInit(int32 OutputChannels, bool bBinaural)
+void FSteamAudioReverbSubmixPlugin::LazyInit(int32 OutputChannels, bool bHeadphones)
 {
     OutputChannels = FMath::Max(OutputChannels, 1);
-    const int32 DecodeOutputChannels = bBinaural ? 2 : SteamAudio::GetAmbisonicsDecodeOutputChannelCount(OutputChannels);
+    const int32 DecodeOutputChannels = bHeadphones ? 2 : SteamAudio::GetAmbisonicsDecodeOutputChannelCount(OutputChannels);
 
     if (!Context)
     {
@@ -619,6 +627,7 @@ void FSteamAudioReverbSubmixPlugin::LazyInit(int32 OutputChannels, bool bBinaura
         {
             iplReflectionEffectRelease(&ReflectionEffect);
         }
+        ReleaseVoiceEffects();
 
         IPLReflectionEffectSettings ReflectionSettings{};
         ReflectionSettings.type = SimulationSettings.reflectionType;
@@ -725,14 +734,78 @@ void FSteamAudioReverbSubmixPlugin::ShutDown()
     iplAudioBufferFree(Context, &IndirectBuffer);
     iplAudioBufferFree(Context, &OutBuffer);
 
-    iplSourceRelease(&ReverbSource[0]);
-    iplSourceRelease(&ReverbSource[1]);
-    bNewReverbSourceWritten = false;
-
     iplAmbisonicsDecodeEffectRelease(&AmbisonicsDecodeEffect);
     iplReflectionEffectRelease(&ReflectionEffect);
+    ReleaseVoiceEffects();
     iplHRTFRelease(&HRTF);
     iplContextRelease(&Context);
+}
+
+void FSteamAudioReverbSubmixPlugin::ReleaseVoiceEffects()
+{
+    for (int32 Slot = 0; Slot < SteamAudio::FVoiceReflections::MaxSlots; ++Slot)
+    {
+        iplReflectionEffectRelease(&VoiceEffects[Slot]);
+        VoiceTails[Slot] = 0;
+    }
+}
+
+void FSteamAudioReverbSubmixPlugin::ProcessVoiceReflections(const IPLSimulationSettings& SimulationSettings)
+{
+    CSV_SCOPED_TIMING_STAT(SteamAudio, VoiceReflections);
+
+    SteamAudio::FVoiceReflections& VoiceReflections = SteamAudio::FSteamAudioModule::GetManager().GetVoiceReflections();
+    const int32 IRSize = SteamAudio::CalcIRSizeForDuration(SimulationSettings.maxDuration, SimulationSettings.samplingRate);
+    const int32 NumChannels = SteamAudio::CalcNumChannelsForAmbisonicOrder(SimulationSettings.maxOrder);
+
+    for (int32 Slot = 0; Slot < SteamAudio::FVoiceReflections::MaxSlots; ++Slot)
+    {
+        SteamAudio::FVoiceReflections::FBlock Block;
+        if (!VoiceReflections.Read(Slot, MonoBuffer, Block))
+            continue;
+
+        if (!VoiceEffects[Slot])
+        {
+            IPLAudioSettings AudioSettings = ReverbPlugin->GetAudioSettings();
+            IPLReflectionEffectSettings ReflectionSettings{};
+            ReflectionSettings.type = SimulationSettings.reflectionType;
+            ReflectionSettings.irSize = IRSize;
+            ReflectionSettings.numChannels = NumChannels;
+
+            IPLerror Status = iplReflectionEffectCreate(Context, &AudioSettings, &ReflectionSettings, &VoiceEffects[Slot]);
+            if (Status != IPL_STATUS_SUCCESS)
+            {
+                UE_LOG(LogSteamAudio, Error, TEXT("Unable to create reflection effect. [%d]"), Status);
+            }
+        }
+
+        if (Block.bHasInput)
+        {
+            VoiceTails[Slot] = IRSize / MonoBuffer.numSamples + 2;
+        }
+
+        if (VoiceEffects[Slot] && VoiceTails[Slot] > 0)
+        {
+            IPLSimulationOutputs Outputs{};
+            iplSourceGetOutputs(Block.Source, IPL_SIMULATIONFLAGS_REFLECTIONS, &Outputs);
+
+            IPLReflectionEffectParams Params = Outputs.reflections;
+            Params.type = SimulationSettings.reflectionType;
+            Params.numChannels = NumChannels;
+            Params.irSize = IRSize;
+            Params.tanDevice = SimulationSettings.tanDevice;
+
+            iplReflectionEffectApply(VoiceEffects[Slot], &Params, &MonoBuffer, &ReverbBuffer, nullptr);
+            iplAudioBufferMix(Context, &ReverbBuffer, &IndirectBuffer);
+        }
+
+        if (--VoiceTails[Slot] <= 0)
+        {
+            iplReflectionEffectReset(VoiceEffects[Slot]);
+            VoiceReflections.Finish(Slot);
+        }
+        iplSourceRelease(&Block.Source);
+    }
 }
 
 void FSteamAudioReverbSubmixPlugin::Reset()
@@ -802,6 +875,7 @@ void FSteamAudioReverbSubmixPlugin::OnProcessAudio(const FSoundEffectSubmixInput
         if (ReflectionEffect)
         {
             ShutDown();
+            ReleaseReverbSource();
         }
 
         if (ReverbPlugin && ReverbPlugin->GetReflectionMixer())
@@ -822,7 +896,13 @@ void FSteamAudioReverbSubmixPlugin::OnProcessAudio(const FSoundEffectSubmixInput
     USteamAudioReverbSubmixPluginPreset* CurrentPreset = Cast<USteamAudioReverbSubmixPluginPreset>(GetPreset());
     const bool bBinaural = (CurrentPreset && CurrentPreset->Settings.bApplyHRTF && !SteamAudio::FUnrealAudioEngineState::IsHRTFDisabled());
 
-    LazyInit(OutData.NumChannels, bBinaural);
+    // When voices are spatialized for headphones, only the first two channels are heard as intended, even if the device
+    // has more. Keep the reverb in the same two.
+    static const IConsoleVariable* BinauralVoices = IConsoleManager::Get().FindConsoleVariable(TEXT("au.EnableBinauralAudioForAllSpatialSounds"));
+    const bool bHeadphones = bBinaural ||
+        (BinauralVoices && BinauralVoices->GetInt() != 0 && !SteamAudio::FUnrealAudioEngineState::IsHRTFDisabled());
+
+    LazyInit(OutData.NumChannels, bHeadphones);
 
     if (ReverbPlugin)
 	{
@@ -846,6 +926,12 @@ void FSteamAudioReverbSubmixPlugin::OnProcessAudio(const FSoundEffectSubmixInput
                 bHasOutput = true;
             }
 		}
+
+        if (MonoBuffer.data && ReverbBuffer.data && IndirectBuffer.data)
+        {
+            ProcessVoiceReflections(SimulationSettings);
+            bHasOutput = true;
+        }
 
 		// If requested, apply reverb to the input.
 		if (CurrentPreset && CurrentPreset->Settings.bApplyReverb)
@@ -902,8 +988,10 @@ void FSteamAudioReverbSubmixPlugin::OnProcessAudio(const FSoundEffectSubmixInput
 
 IPLSource FSteamAudioReverbSubmixPlugin::GetReverbSource()
 {
+    // Only the audio thread replaces the source in use, so it stays valid after the lock is released.
     if (bNewReverbSourceWritten)
     {
+        FScopeLock Lock(&ReverbSourceLock);
         iplSourceRelease(&ReverbSource[0]);
         ReverbSource[0] = iplSourceRetain(ReverbSource[1]);
 
@@ -915,13 +1003,19 @@ IPLSource FSteamAudioReverbSubmixPlugin::GetReverbSource()
 
 void FSteamAudioReverbSubmixPlugin::SetReverbSource(IPLSource Source)
 {
-    if (!bNewReverbSourceWritten)
-    {
-        iplSourceRelease(&ReverbSource[1]);
-        ReverbSource[1] = iplSourceRetain(Source);
+    // Replaces a source that hasn't been picked up yet: the last one set is the one to use.
+    FScopeLock Lock(&ReverbSourceLock);
+    iplSourceRelease(&ReverbSource[1]);
+    ReverbSource[1] = iplSourceRetain(Source);
+    bNewReverbSourceWritten = true;
+}
 
-        bNewReverbSourceWritten = true;
-    }
+void FSteamAudioReverbSubmixPlugin::ReleaseReverbSource()
+{
+    FScopeLock Lock(&ReverbSourceLock);
+    iplSourceRelease(&ReverbSource[0]);
+    iplSourceRelease(&ReverbSource[1]);
+    bNewReverbSourceWritten = false;
 }
 
 

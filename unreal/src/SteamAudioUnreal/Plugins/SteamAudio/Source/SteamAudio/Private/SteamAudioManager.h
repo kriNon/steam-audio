@@ -23,6 +23,7 @@
 #include "Misc/QueuedThreadPool.h"
 #include "SteamAudioCommon.h"
 #include "SteamAudioSettings.h"
+#include "SteamAudioVoiceReflections.h"
 
 class USteamAudioDynamicObjectComponent;
 class USteamAudioListenerComponent;
@@ -107,7 +108,7 @@ public:
     void QueueSceneUpdate(TUniqueFunction<void(IPLScene&)> Update);
 
     /** True until the last queued update has been committed. Game thread only. */
-    bool IsSceneUpdatePending() const { return bSceneChanged || !ThreadPoolIdle; }
+    bool IsSceneUpdatePending() const { return bSceneChanged || bUpdatingScene; }
 
     /** Call after changing the scene directly, so that it gets committed. */
     void MarkSceneChanged() { bSceneChanged = true; }
@@ -173,6 +174,12 @@ public:
 
     /** True if any Steam Audio Source components are registered. Safe to call on any thread. */
     bool HasSources() const { return NumSources > 0; }
+
+    /** Reflections of single voices. */
+    FVoiceReflections& GetVoiceReflections() { return VoiceReflections; }
+
+    /** True if any Steam Audio Listener components are registered. */
+    bool HasListeners() const { return Listeners.Num() > 0; }
 
     /** Registers a Steam Audio Listener component for simulation. */
     void AddListener(USteamAudioListenerComponent* Listener);
@@ -244,6 +251,8 @@ private:
     /** Steam Audio Listener components that are currently registered for simulation. */
     TSet<USteamAudioListenerComponent*> Listeners;
 
+    FVoiceReflections VoiceReflections;
+
     /** The audio plugin listener used to receive global data from the built-in audio engine. */
     TAudioPluginListenerPtr AudioPluginListener;
 
@@ -264,6 +273,9 @@ private:
 
     /** True if the scene has changes that haven't been committed. Committing takes milliseconds even without any. */
     std::atomic<bool> bSceneChanged = false;
+
+    /** True while the simulation thread is changing or committing the scene. */
+    std::atomic<bool> bUpdatingScene = false;
 
     /** Number of exported meshes in the scene. */
     std::atomic<int> NumExportedGeometry = 0;

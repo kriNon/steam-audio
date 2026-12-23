@@ -19,6 +19,7 @@
 #include "SteamAudioModule.h"
 #include "Sound/SoundEffectSubmix.h"
 #include "Sound/SoundEffectPreset.h"
+#include "SteamAudioVoiceReflections.h"
 #include "SteamAudioReverb.generated.h"
 
 namespace SteamAudio {
@@ -233,6 +234,10 @@ private:
 	/** Spatialized output buffer. */
 	IPLAudioBuffer OutBuffer;
 
+	/** Reflections of single voices, and the number of blocks that each still rings. */
+	IPLReflectionEffect VoiceEffects[SteamAudio::FVoiceReflections::MaxSlots] = {};
+	int32 VoiceTails[SteamAudio::FVoiceReflections::MaxSlots] = {};
+
     IPLReflectionEffectType PrevReflectionEffectType;
     float PrevDuration;
     int PrevOrder;
@@ -244,11 +249,22 @@ private:
 	/** True if the double buffers need to be swapped. */
 	static std::atomic<bool> bNewReverbSourceWritten;
 
+	/** Protects the double buffers. */
+	static FCriticalSection ReverbSourceLock;
+
+	/** Forgets the simulation source. It is shared, so only do this when nothing is playing. */
+	static void ReleaseReverbSource();
+
 	/** Ensures that the Steam Audio effects are initialized. */
-	void LazyInit(int32 OutputChannels, bool bBinaural);
+	void LazyInit(int32 OutputChannels, bool bHeadphones);
 
 	/** Destroys Steam Audio effects. */
 	void ShutDown();
+
+	/** Adds the reflections of single voices to IndirectBuffer. */
+	void ProcessVoiceReflections(const IPLSimulationSettings& SimulationSettings);
+
+	void ReleaseVoiceEffects();
 
 	void Reset();
 
